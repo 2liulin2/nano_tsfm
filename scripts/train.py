@@ -23,6 +23,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from nano_tsfm.config import load_config
+from nano_tsfm.data.real_corpus import MixedPretrainDataset
 from nano_tsfm.data.synthetic import SyntheticSeriesDataset, build_synthetic_val_set
 from nano_tsfm.eval_viz import evaluate_zero_shot, plot_forecast_gallery
 from nano_tsfm.losses import pinball_loss
@@ -92,6 +93,8 @@ def main() -> None:
     parser.add_argument("--config", type=str, required=True, help="YAML 配置文件路径")
     parser.add_argument("--output-dir", type=str, default=None, help="覆盖输出目录（Colab 可指向 Google Drive）")
     parser.add_argument("--max-steps", type=int, default=None, help="覆盖总训练步数")
+    parser.add_argument("--real-cache-dir", type=str, default=None, help="真实语料缓存目录（设置后自动开启真实+合成混合预训练）")
+    parser.add_argument("--real-ratio", type=float, default=None, help="混合预训练中真实语料占比（默认 0.70）")
     parser.add_argument(
         "--resume",
         type=str,
@@ -105,6 +108,10 @@ def main() -> None:
         cfg.train.output_dir = args.output_dir
     if args.max_steps is not None:
         cfg.train.max_steps = args.max_steps
+    if args.real_cache_dir is not None:
+        cfg.data.real_cache_dir = args.real_cache_dir
+    if args.real_ratio is not None:
+        cfg.data.real_ratio = args.real_ratio
 
     p_in, p_out = cfg.model.p_in, cfg.model.p_out
     if (cfg.data.seq_len - p_out) <= 0 or (cfg.data.seq_len - p_out) % p_in != 0:
@@ -174,13 +181,26 @@ def main() -> None:
         print("[Compile] 正在启用 torch.compile 加速（首次迭代编译约需 20~40 秒）...")
         model = torch.compile(model)
 
-    # 4. 构建无限流式合成训练集 + 固定 Zero-shot 验证集
-    train_ds = SyntheticSeriesDataset(
-        seq_len=cfg.data.seq_len,
-        p_in=p_in,
-        missing_rate_max=cfg.data.missing_rate_max,
-        base_seed=cfg.seed + start_step,
-    )
+    # 4. 构建训练集（若指定 real_cache_dir 则开启真实+TSMixup+合成混合预训练，否则纯合成）
+    if cfg.data.real_cache_dir:
+        train_ds = MixedPretrainDataset(
+            seq_len=cfg.data.seq_len,
+            p_in=p_in,
+            real_cache_dir=cfg.data.real_cache_dir,
+            real_ratio=cfg.data.real_ratio,
+            tsmixup_prob=cfg.data.tsmixup_prob,
+            missing_rate_max=cfg.data.missing_rate_max,
+            base_seed=cfg.seed + start_step,
+        )
+        data_mode = f"混合预训练 ({int(cfg.data.real_ratio*100)}%真实含TSMixup + {int((1-cfg.data.real_ratio)*100)}%合成)"
+    else:
+        train_ds = SyntheticSeriesDataset(
+            seq_len=cfg.data.seq_len,
+            p_in=p_in,
+            missing_rate_max=cfg.data.missing_rate_max,
+            base_seed=cfg.seed + start_step,
+        )
+        data_mode = "100% 纯合成数据"
     train_loader = DataLoader(
         train_ds,
         batch_size=cfg.train.batch_size,
@@ -197,8 +217,8 @@ def main() -> None:
         seed=cfg.seed + 99999,
     )
     print(
-        f"[Data] 训练样本长度={cfg.data.seq_len} (单条含 {(cfg.data.seq_len - p_out) // p_in} 块输入积木) | "
-        f"固定验证集={cfg.data.val_samples} 条 (历史 {cfg.data.val_context_len} -> 预测 {cfg.data.val_horizon})"
+        f"[Data] 模式={data_mode} | 训练长度={cfg.data.seq_len} (单条含 {(cfg.data.seq_len - p_out) // p_in} 块积木) | "
+        f"在线验证集={cfg.data.val_samples} 条 (历史 {cfg.data.val_context_len} -> 预测 {cfg.data.val_horizon})"
     )
 
     # 5. 训练主循环

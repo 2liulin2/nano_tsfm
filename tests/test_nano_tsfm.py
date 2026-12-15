@@ -1,9 +1,16 @@
 """Nano-TSFM 核心单元测试：验证 5 大数学性质与端到端可运行性。"""
 
 import numpy as np
+import pytest
 import torch
 
 from nano_tsfm.config import ModelConfig
+from nano_tsfm.data.real_corpus import (
+    MixedPretrainDataset,
+    RealCorpusPool,
+    download_and_cache_train_corpus,
+    save_corpus_cache,
+)
 from nano_tsfm.data.synthetic import build_synthetic_val_set, generate_one_series
 from nano_tsfm.losses import compute_mase, compute_wql, distillation_loss, pinball_loss
 from nano_tsfm.model import NanoTSFM, causal_prefix_norm
@@ -153,3 +160,50 @@ def test_synthetic_data_and_overfit_smoke():
     pred_fut = model.forecast(val_h, horizon=32)
     assert np.isfinite(compute_mase(pred_fut[..., model.median_idx], val_f, val_h, seasonality=1))
     assert np.isfinite(compute_wql(pred_fut, val_f, model.quantiles))
+
+
+def test_causal_prefix_norm_leading_nan_fallback():
+    """验证测试集左填充 NaN 超过前缀长度时，因果归一化仍能自动对齐首个有效观测段。"""
+    y = torch.tensor(
+        [[float("nan")] * 12 + [10.0, 10.0, 30.0, 30.0, 15.0, 15.0, 35.0, 35.0]],
+        dtype=torch.float32,
+    )
+    y_norm, valid, mu, sigma = causal_prefix_norm(y, norm_len=4)
+    assert torch.allclose(mu, torch.tensor([[20.0]]), atol=1e-4)
+    assert torch.allclose(sigma, torch.tensor([[10.0]]), atol=1e-3)
+    assert torch.allclose(y_norm[0, 12:16], torch.tensor([-1.0, -1.0, 1.0, 1.0]), atol=1e-3)
+    assert valid[0, :12].sum().item() == 0.0
+
+
+def test_real_corpus_cache_tsmixup_and_mixed_dataset(tmp_path):
+    """验证扁平二进制缓存、短序列右补 NaN、TSMixup 混频及混合数据流。"""
+    rng = np.random.default_rng(123)
+    fake_corpus = {
+        "domain_a": [np.sin(np.linspace(0, 20, 300)).astype(np.float32) * 50 + 100 for _ in range(5)],
+        "domain_b": [np.cos(np.linspace(0, 10, 90)).astype(np.float32) * 10 + 5 for _ in range(5)],  # 短序列
+    }
+    cache_dir = save_corpus_cache(fake_corpus, tmp_path / "cache")
+    pool = RealCorpusPool(cache_dir)
+
+    crop = pool.sample_crop(seq_len=128, p_in=8, rng=rng)
+    assert crop.shape == (128,)
+    # 开头前缀绝不能全为空（短序列应右补 NaN 而非左补）
+    assert np.isfinite(crop[:16]).sum() >= 8
+
+    mixed = pool.sample_tsmixup(seq_len=128, p_in=8, rng=rng)
+    assert mixed.shape == (128,)
+    assert np.isfinite(mixed[:16]).sum() >= 8
+
+    ds = MixedPretrainDataset(seq_len=128, p_in=8, real_cache_dir=cache_dir, real_ratio=0.7, tsmixup_prob=0.5)
+    it = iter(ds)
+    for _ in range(8):
+        sample = next(it)
+        assert sample.shape == (128,)
+        assert torch.isfinite(sample).sum().item() >= 16
+
+
+def test_leakage_guard_blocks_benchmark_overlap(tmp_path):
+    """防泄漏护栏测试：尝试把 Zero-shot 考试集 ercot 放进训练语料必须直接报错拦截。"""
+    with pytest.raises(ValueError, match="防泄漏拦截"):
+        download_and_cache_train_corpus(tmp_path / "bad_cache", subsets=("m4_hourly", "ercot"))
+

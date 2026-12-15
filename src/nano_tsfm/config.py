@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 import yaml
 
@@ -26,6 +26,9 @@ class DataConfig:
     val_samples: int = 128
     val_context_len: int = 384
     val_horizon: int = 128
+    real_cache_dir: Optional[str] = None
+    real_ratio: float = 0.70
+    tsmixup_prob: float = 0.25
 
 
 @dataclass

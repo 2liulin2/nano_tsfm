@@ -48,6 +48,21 @@ def causal_prefix_norm(
         (((y0 - mu) * v0) ** 2).sum(dim=1, keepdim=True) / safe_cnt,
         torch.ones_like(cnt0),
     )
+
+    # 兜底：若某条样本开头 prefix_len 全是左填充 NaN，则从它首个有效观测点开始取 prefix_len 统计尺子
+    if not has_obs.all():
+        for b in torch.where(~has_obs.squeeze(1))[0].tolist():
+            nz = torch.nonzero(valid[b], as_tuple=False)
+            if len(nz) > 0:
+                s = int(nz[0].item())
+                yb = torch.nan_to_num(y[b, s : s + prefix_len], nan=0.0)
+                vb = valid[b, s : s + prefix_len]
+                cb = vb.sum().clamp(min=1.0)
+                mb = (yb * vb).sum() / cb
+                vr = (((yb - mb) * vb) ** 2).sum() / cb
+                mu[b, 0] = mb
+                var[b, 0] = vr
+
     # 若前缀恰好为常数（方差为 0），则标准差回退为 1.0，避免后续突变被无限放大
     sigma = torch.where(var > 0, torch.sqrt(var + eps), torch.ones_like(var))
 

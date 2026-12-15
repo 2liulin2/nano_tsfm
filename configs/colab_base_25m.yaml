@@ -1,4 +1,4 @@
-# Colab Pro（L4 / A100）阶段二预留：~26M 参数主力模型（供后续真实多领域语料 + 蒸馏对照实验使用）
+# Colab Pro（L4 / A100）阶段二主力配置：~26M 参数 + 70% 真实多领域语料(含 TSMixup) + 30% 合成数据
 experiment_name: "colab_base_25m"
 seed: 42
 
@@ -16,21 +16,24 @@ data:
   # 总长度 1024 = 28 * 32 + 128
   seq_len: 1024
   missing_rate_max: 0.10
-  val_samples: 256
-  val_context_len: 768
-  val_horizon: 256
+  val_samples: 128
+  val_context_len: 512
+  val_horizon: 128
+  real_cache_dir: null   # 启动时由 --real-cache-dir 指向 /content/nano_tsfm_cache/train_corpus
+  real_ratio: 0.70
+  tsmixup_prob: 0.25
 
 train:
-  max_steps: 10000
+  max_steps: 6000
   batch_size: 64
   lr: 6.0e-4
   min_lr: 3.0e-5
   weight_decay: 0.02
-  warmup_steps: 500
+  warmup_steps: 400
   grad_clip: 1.0
   use_amp: true
-  compile_model: true
-  num_workers: 4
+  compile_model: false
+  num_workers: 2
   log_every: 100
   eval_every: 500
   save_every: 500
