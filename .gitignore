@@ -5,4 +5,5 @@ __pycache__/
 outputs/
 *.pt
 *.png
+!assets/*.png
 .DS_Store
