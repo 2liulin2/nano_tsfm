@@ -1,0 +1,36 @@
+# 阶段三·按钮 B：~27.5M 主力学生蒸馏配置（8 倍压缩，冲击最高 Zero-Shot 精度与区间校准）
+experiment_name: "distill_25m"
+seed: 42
+
+model:
+  p_in: 32
+  p_out: 128
+  norm_patches: 4
+  d_model: 512
+  n_heads: 8
+  n_layers: 8
+  dropout: 0.05
+  quantiles: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+
+data:
+  seq_len: 576          # 历史 512 + 老师未来 64（p_out=128 超出 64 部分自动掩码屏蔽）
+  missing_rate_max: 0.05
+  val_samples: 128
+  val_context_len: 512
+  val_horizon: 64
+
+train:
+  max_steps: 3000
+  batch_size: 64
+  lr: 3.0e-4
+  min_lr: 2.0e-5
+  weight_decay: 0.02
+  warmup_steps: 200
+  grad_clip: 1.0
+  use_amp: true
+  compile_model: false
+  num_workers: 2
+  log_every: 100
+  eval_every: 500
+  save_every: 500
+  output_dir: "outputs/distill_25m"

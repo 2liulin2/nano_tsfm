@@ -207,3 +207,35 @@ def test_leakage_guard_blocks_benchmark_overlap(tmp_path):
     with pytest.raises(ValueError, match="防泄漏拦截"):
         download_and_cache_train_corpus(tmp_path / "bad_cache", subsets=("m4_hourly", "ercot"))
 
+
+def test_hybrid_distill_loss_both_student_shapes():
+    """验证阶段三离线蒸馏 Loss 同时兼容 5.3M (p_in=16, p_out=64) 与 27.5M (p_in=32, p_out=128) 双架构。"""
+    import importlib.util
+    from pathlib import Path
+
+    train_distill_path = Path(__file__).resolve().parents[1] / "scripts" / "train_distill.py"
+    spec = importlib.util.spec_from_file_location("train_distill_mod", train_distill_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    torch.manual_seed(9)
+    hist = torch.randn(2, 512) * 50.0 + 300.0
+    hist[0, 100:105] = float("nan")
+    fut = torch.randn(2, 64) * 50.0 + 300.0
+    # 模拟老师输出严格单调递增的 9 档分位数
+    base = fut.unsqueeze(-1)
+    offsets = torch.linspace(-20.0, 20.0, 9).view(1, 1, 9)
+    teacher_q = base + offsets
+
+    for p_in, p_out in [(16, 64), (32, 128)]:
+        cfg = ModelConfig(p_in=p_in, p_out=p_out, norm_patches=4, d_model=32, n_heads=4, n_layers=2, dropout=0.0)
+        student = NanoTSFM(cfg).train()
+        total, sup_l, kd_l = mod.compute_hybrid_distill_loss(
+            student, hist, fut, teacher_q, alpha=0.6, quantiles=cfg.quantiles
+        )
+        assert torch.isfinite(total) and torch.isfinite(sup_l) and torch.isfinite(kd_l)
+        total.backward()
+        for p in student.parameters():
+            assert p.grad is not None and torch.isfinite(p.grad).all()
+
+
