@@ -1,0 +1,37 @@
+# 本地 CPU 快速调试配置（几十秒跑完，验证整个训练和出图流程无报错）
+experiment_name: "local_debug"
+seed: 42
+
+model:
+  p_in: 8
+  p_out: 16
+  norm_patches: 3
+  d_model: 64
+  n_heads: 4
+  n_layers: 2
+  dropout: 0.0
+  quantiles: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+
+data:
+  # 总长度 = N * p_in + p_out（这里 128 = 14 * 8 + 16）
+  seq_len: 128
+  missing_rate_max: 0.10
+  val_samples: 32
+  val_context_len: 96
+  val_horizon: 32
+
+train:
+  max_steps: 60
+  batch_size: 16
+  lr: 3.0e-3
+  min_lr: 3.0e-4
+  weight_decay: 0.01
+  warmup_steps: 10
+  grad_clip: 1.0
+  use_amp: false
+  compile_model: false
+  num_workers: 0
+  log_every: 10
+  eval_every: 30
+  save_every: 60
+  output_dir: "outputs/local_debug"

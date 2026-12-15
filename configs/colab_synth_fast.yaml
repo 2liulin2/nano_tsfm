@@ -1,0 +1,37 @@
+# Colab Pro（L4 / A100）阶段一：10~15 分钟纯合成数据快速预训练与出图验证（~5.2M 参数）
+experiment_name: "colab_synth_fast"
+seed: 42
+
+model:
+  p_in: 16
+  p_out: 64
+  norm_patches: 4
+  d_model: 256
+  n_heads: 8
+  n_layers: 6
+  dropout: 0.05
+  quantiles: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+
+data:
+  # 总长度 512 = 28 * 16 + 64（每条样本同时训练 28 个不同历史长度的 64 步预测！）
+  seq_len: 512
+  missing_rate_max: 0.10
+  val_samples: 128
+  val_context_len: 384
+  val_horizon: 128
+
+train:
+  max_steps: 2000
+  batch_size: 128
+  lr: 1.0e-3
+  min_lr: 5.0e-5
+  weight_decay: 0.01
+  warmup_steps: 150
+  grad_clip: 1.0
+  use_amp: true          # L4 / A100 自动开启 BF16，T4 自动回退 FP16
+  compile_model: false   # A100 上可改为 true 再提速 ~25%
+  num_workers: 2
+  log_every: 50
+  eval_every: 250
+  save_every: 250
+  output_dir: "outputs/colab_synth_fast"
